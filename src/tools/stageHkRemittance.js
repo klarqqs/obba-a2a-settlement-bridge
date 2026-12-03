@@ -5,8 +5,8 @@ import { resolveBeneficiary } from './resolveBeneficiary.js';
 export const schema = {
   type: 'function',
   function: {
-    name: 'stage_hk_remittance',
-    description: 'Stage a Hong Kong HKD to Nigeria NGN remittance. Settles USDT on HSK Chain, then pays out to a Nigerian OPay or bank account. Does not send money. The user confirms with a passcode you will not see.',
+    name: 'prepare_hk_remittance',
+    description: 'Prepare a Hong Kong HKD transfer to a Nigerian account. It settles on HSK Chain after the passcode check, which you cannot see, then pays the naira locally.',
     parameters: {
       type: 'object',
       properties: {

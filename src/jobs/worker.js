@@ -1,5 +1,6 @@
 import { ledger } from '../ledger/store.js';
 import { gatePasscode } from '../safety/passcode.js';
+import { isPidgin, lockReveal, revealTypesFor, sealReply, unlockReveal } from '../safety/reveal.js';
 import { runAgent } from '../agent/loop.js';
 import { executePending } from '../payments/executor.js';
 import { getOnchainWallet } from '../tools/getOnchainWallet.js';
@@ -18,6 +19,7 @@ function remember(userId, userText, reply) {
 function makeLogger() {
   const logs = [];
   const log = (step, detail, payload = null) => {
+    console.log(`[${step}] ${detail}`);
     logs.push({
       time: new Date().toISOString().split('T')[1].slice(0, 8),
       step,
@@ -29,8 +31,9 @@ function makeLogger() {
 }
 
 export function cancelPending(userId) {
-  const had = Boolean(ledger.pending[userId]);
+  const had = Boolean(ledger.pending[userId]) || Boolean(ledger.pendingReveal[userId]?.length);
   delete ledger.pending[userId];
+  delete ledger.pendingReveal[userId];
   return had;
 }
 
@@ -38,9 +41,13 @@ export async function handleTurn({ userId = 'inspector', text, channel = 'inspec
   const { logs, log } = makeLogger();
   const incoming = confirm ? ledger.passcode : String(text || '');
   log('WHATSAPP_INBOUND', `User message received on ${channel}`);
+  if (!confirm && !/^\d{4}$/.test(incoming.trim())) {
+    ledger.locale[userId] = isPidgin(incoming) ? 'pidgin' : 'english';
+  }
 
   const gate = gatePasscode(incoming, {
     pending: ledger.pending[userId],
+    pendingReveal: ledger.pendingReveal[userId],
     passcode: ledger.passcode
   });
 
@@ -55,15 +62,41 @@ export async function handleTurn({ userId = 'inspector', text, channel = 'inspec
   try {
     if (gate.kind === 'passcode') {
       log(gate.ok ? 'PASSCODE_VERIFIED' : 'PASSCODE_FAILED', 'Passcode checked by code. The model did not see it.');
-      const result = gate.ok
-        ? await executePending(ledger, userId, log)
-        : { reply: 'That passcode is not correct. Nothing was sent.' };
-      remember(userId, '[passcode]', result.reply);
-      ledger.messages.push({ userId, direction: 'out', at: new Date().toISOString(), body: result.reply, channel });
+      if (!gate.ok) {
+        const reply = ledger.locale[userId] === 'pidgin'
+          ? 'That passcode no correct. Nothing show, and nothing send.'
+          : 'That passcode is not correct. Nothing was revealed and nothing was sent.';
+        remember(userId, '[passcode]', reply);
+        return {
+          reply,
+          explorerUrl: null,
+          receiptMeta: null,
+          awaitingPasscode: true,
+          logs
+        };
+      }
+
+      let reply = '';
+      let explorerUrl = null;
+      let receiptMeta = null;
+      if (ledger.pending[userId]) {
+        const paid = await executePending(ledger, userId, log);
+        reply = paid.reply;
+        explorerUrl = paid.explorerUrl || null;
+        receiptMeta = paid.receiptMeta || null;
+      }
+      if (ledger.pendingReveal[userId]?.length) {
+        log('PIN_VERIFIED', `Unlocked ${ledger.pendingReveal[userId].join(', ')}`);
+        const revealed = unlockReveal(ledger, userId);
+        reply = reply ? `${reply}\n\n${revealed}` : revealed;
+      }
+      if (!reply) reply = 'There is nothing waiting for a passcode.';
+      remember(userId, '[passcode]', reply);
+      ledger.messages.push({ userId, direction: 'out', at: new Date().toISOString(), body: reply, channel });
       return {
-        reply: result.reply,
-        explorerUrl: result.explorerUrl || null,
-        receiptMeta: result.receiptMeta || null,
+        reply,
+        explorerUrl,
+        receiptMeta,
         awaitingPasscode: Boolean(ledger.pending[userId]),
         logs
       };
@@ -79,6 +112,12 @@ export async function handleTurn({ userId = 'inspector', text, channel = 'inspec
       return { reply: 'The assistant model is not configured.', explorerUrl: null, logs, error: true };
     }
 
+    const revealTypes = revealTypesFor(gate.modelText);
+    if (revealTypes.length) {
+      lockReveal(ledger, userId, revealTypes);
+      log('REVEAL_LOCKED', `Passcode required before ${revealTypes.join(', ')}`);
+    }
+
     const agent = await runAgent({
       message: gate.modelText,
       history: historyFor(userId),
@@ -86,7 +125,11 @@ export async function handleTurn({ userId = 'inspector', text, channel = 'inspec
       userId,
       log
     });
-    let reply = agent.reply || 'I did not catch that. Ask me for a balance, a rate, or a transfer.';
+    let reply = sealReply(
+      agent.reply || 'I did not catch that. Ask me for a balance, a rate, or a transfer.',
+      ledger,
+      userId
+    );
     let explorerUrl = null;
     const asksForWallet = /wallet|on-?chain|hsk/i.test(gate.modelText) && /address/i.test(gate.modelText);
     if (asksForWallet && !reply.includes('0x')) {
@@ -101,7 +144,7 @@ export async function handleTurn({ userId = 'inspector', text, channel = 'inspec
       reply,
       explorerUrl,
       receiptMeta: null,
-      awaitingPasscode: Boolean(ledger.pending[userId]),
+      awaitingPasscode: Boolean(ledger.pending[userId] || ledger.pendingReveal[userId]?.length),
       logs
     };
   } catch (error) {

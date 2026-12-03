@@ -1,24 +1,21 @@
-import { VIRTUAL_ACCOUNTS, last4 } from '../ledger/store.js';
+import { lockReveal, maskedAccount } from '../safety/reveal.js';
 
 export const schema = {
   type: 'function',
   function: {
     name: 'get_account_details',
-    description: 'Return the user virtual account details for one currency.',
+    description: 'Look up the virtual receiving account that matches the sender country: Hong Kong is HKD, the US is USD, the UK is GBP, and the EU is EUR. Returns the bank name and last four digits only.',
     parameters: {
       type: 'object',
-      properties: { currency: { type: 'string', enum: ['USD', 'EUR', 'GBP', 'AED', 'NGN'] } },
+      properties: { currency: { type: 'string', enum: ['HKD', 'USD', 'EUR', 'GBP', 'AED', 'NGN'] } },
       required: ['currency']
     }
   }
 };
 
-export function getAccountDetails(_book, args = {}) {
-  const account = VIRTUAL_ACCOUNTS[args.currency];
-  if (!account) return { found: false, reason: `No ${args.currency || 'that'} virtual account is open.` };
-  return {
-    found: true,
-    ...account,
-    accountLast4: last4(account.accountNumber)
-  };
+export function getAccountDetails(book, args = {}, userId = 'inspector') {
+  const masked = maskedAccount(args.currency);
+  if (!masked) return { found: false, reason: `No ${args.currency || 'that'} virtual account is open.` };
+  const gate = lockReveal(book, userId, `${masked.currency}_ACCOUNT`);
+  return { found: true, ...masked, ...gate };
 }

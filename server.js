@@ -1,5 +1,7 @@
+import axios from 'axios';
 import dotenv from 'dotenv';
 import express from 'express';
+import https from 'https';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { attachStream, broadcast } from './src/channels/inspector.js';
@@ -20,6 +22,7 @@ import { preprocess } from './src/preprocess/index.js';
 import { agentAddress, walletStatus } from './src/payments/hsp.js';
 
 dotenv.config();
+axios.defaults.httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 20 });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -98,30 +101,22 @@ async function replyOnWhatsApp(from, visibleText, result) {
     logs: result.logs
   });
 
-  const body = result.explorerUrl ? `${result.reply}\n\n${result.explorerUrl}` : result.reply;
+  const body = result.reply;
   if (result.explorerUrl && result.receiptMeta && process.env.PUBLIC_TUNNEL_URL) {
     const params = new URLSearchParams(result.receiptMeta);
     const imageUrl = `${process.env.PUBLIC_TUNNEL_URL.replace(/\/$/, '')}/api/receipt.png?${params}`;
     await sendImage(from, imageUrl, body);
-    await sendButtons(from, 'Need another transfer?', [
-      { id: 'open_menu', title: 'Open Menu' },
-      { id: 'check_bal', title: 'Check Balance' }
-    ]);
     return;
   }
 
   if (result.awaitingPasscode) {
     await sendButtons(from, body, [
-      { id: 'confirm_tx', title: 'Confirm (1234)' },
-      { id: 'cancel_tx', title: 'Cancel' }
+      { id: 'confirm_tx', title: '✅ Confirm' }
     ]);
     return;
   }
 
-  await sendButtons(from, body, [
-    { id: 'open_menu', title: 'Open Menu' },
-    { id: 'check_bal', title: 'Check Balance' }
-  ]);
+  await sendText(from, body);
 }
 
 async function ingestWhatsApp(message) {
@@ -149,10 +144,7 @@ async function ingestWhatsApp(message) {
 
     if (choice === 'cancel_tx') {
       cancelPending(from);
-      await sendButtons(from, 'Cancelled. Nothing was sent.', [
-        { id: 'open_menu', title: 'Open Menu' },
-        { id: 'check_bal', title: 'Check Balance' }
-      ]);
+      await sendText(from, 'Cancelled. Nothing was sent.');
       return;
     }
 

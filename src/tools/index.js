@@ -9,6 +9,8 @@ import { schema as escalateSchema, escalateToHuman } from './escalateToHuman.js'
 import { schema as cardSchema, getVirtualCard } from './getVirtualCard.js';
 import { schema as walletSchema, getOnchainWallet } from './getOnchainWallet.js';
 import { schema as hkSchema, stageHkRemittance } from './stageHkRemittance.js';
+import { schema as globalSchema, stageGlobalPayout } from './stageGlobalPayout.js';
+import { schema as gateSchema, requestPasscodeGate } from './requestPasscodeGate.js';
 import { last4 } from '../ledger/store.js';
 
 export const tools = [
@@ -22,7 +24,9 @@ export const tools = [
   escalateSchema,
   cardSchema,
   walletSchema,
-  hkSchema
+  hkSchema,
+  globalSchema,
+  gateSchema
 ];
 
 const handlers = {
@@ -36,7 +40,9 @@ const handlers = {
   escalate_to_human: escalateToHuman,
   get_virtual_card: getVirtualCard,
   get_onchain_wallet: getOnchainWallet,
-  stage_hk_remittance: stageHkRemittance
+  prepare_hk_remittance: stageHkRemittance,
+  prepare_hsp_payment: stageGlobalPayout,
+  request_passcode_gate: requestPasscodeGate
 };
 
 export function redactArgs(args = {}) {

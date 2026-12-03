@@ -10,5 +10,10 @@ export const schema = {
 };
 
 export function getBalance(book) {
-  return { balances: balances(book), asOf: new Date().toISOString() };
+  return {
+    balances: balances(book),
+    userName: book.userName || 'there',
+    fxRate: book.fx.mid,
+    asOf: new Date().toISOString()
+  };
 }

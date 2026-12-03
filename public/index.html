@@ -81,8 +81,13 @@ Try sending:
 
     function renderReply(reply, explorerUrl) {
       let replyHtml = escapeHtml(reply).replace(/\*(.*?)\*/g, '<strong>$1</strong>');
+      if (explorerUrl && replyHtml.includes(escapeHtml(explorerUrl))) {
+        const shown = escapeHtml(explorerUrl);
+        replyHtml = replyHtml.replace(shown, '<a href="' + encodeURI(explorerUrl) + '" target="_blank" rel="noopener">' + shown + '</a>');
+        return replyHtml;
+      }
       if (explorerUrl) {
-        replyHtml += '<br><a href="' + encodeURI(explorerUrl) + '" target="_blank" rel="noopener">🔍 View Live Tx on HSK Explorer →</a>';
+        replyHtml += '<br><a href="' + encodeURI(explorerUrl) + '" target="_blank" rel="noopener">' + escapeHtml(explorerUrl) + '</a>';
       }
       return replyHtml;
     }
@@ -100,6 +105,15 @@ Try sending:
       const data = JSON.parse(event.data);
       const chat = document.getElementById('chat');
       const logsDiv = document.getElementById('logs');
+
+      if (data.type === 'log') {
+        (data.logs || []).forEach(l => {
+          logsDiv.innerHTML += '<div class="log-entry"><span class="log-step">[' + escapeHtml(l.time) + '] ' + escapeHtml(l.step) + '</span>: ' + escapeHtml(l.detail) +
+            (l.payload ? '<pre>' + escapeHtml(JSON.stringify(l.payload, null, 2)) + '</pre>' : '') + '</div>';
+        });
+        logsDiv.scrollTop = logsDiv.scrollHeight;
+        return;
+      }
 
       if (data.type === 'typing') {
         chat.innerHTML += '<div class="msg user">' + escapeHtml(data.userText) + '</div>';

@@ -43,8 +43,9 @@ export async function executePending(book, userId, log, settle = settleViaHSP) {
   });
   const elapsedSeconds = ((Date.now() - started) / 1000).toFixed(1);
 
-  if (pending.kind === 'hk_remittance') {
-    log('LEDGER_POSTED', 'HKD remittance is funded offshore. Local NGN wallet was not debited.', {
+  const offshore = pending.kind === 'hk_remittance' || pending.fundedOffshore;
+  if (offshore) {
+    log('LEDGER_POSTED', 'Source funds sit outside the local wallet. No local balance was debited.', {
       idempotencyKey: pending.idempotencyKey
     });
   } else if (pending.kind === 'conversion') {
@@ -52,7 +53,13 @@ export async function executePending(book, userId, log, settle = settleViaHSP) {
     postMovement(book, { side: 'debit', currency: pending.currency, amount: pending.amount, memo: pending.idempotencyKey, transferId: pending.id });
     postMovement(book, { side: 'credit', currency: pending.conversionOut?.currency || 'NGN', amount: ngnOut, memo: pending.idempotencyKey, transferId: pending.id });
   } else {
-    postMovement(book, { side: 'debit', currency: pending.currency, amount: pending.amount, memo: pending.idempotencyKey, transferId: pending.id });
+    postMovement(book, {
+      side: 'debit',
+      currency: pending.debitCurrency || pending.currency,
+      amount: pending.debitAmount ?? pending.amount,
+      memo: pending.idempotencyKey,
+      transferId: pending.id
+    });
     if (pending.kind === 'card_fund') {
       book.virtualCard.balanceUsd = roundMoney(book.virtualCard.balanceUsd + pending.amount);
     }
@@ -61,25 +68,57 @@ export async function executePending(book, userId, log, settle = settleViaHSP) {
   book.executed.add(pending.idempotencyKey);
   pending.status = 'executed';
   book.pending[userId] = null;
-  if (pending.kind !== 'hk_remittance') {
-    log('LEDGER_POSTED', `Debited ${pending.amount} ${pending.currency}`, { idempotencyKey: pending.idempotencyKey });
+  if (!offshore) {
+    log('LEDGER_POSTED', `Debited ${pending.debitAmount ?? pending.amount} ${pending.debitCurrency || pending.currency}`, { idempotencyKey: pending.idempotencyKey });
   }
 
   const wallet = balances(book);
+  const service = [pending.recipientName, pending.bank].filter(Boolean).join(' ');
+  const accountShown = pending.kind === 'global_payout' ? pending.accountIdentifier : pending.accountLast4;
+  const serviceLine = accountShown ? `${service} (${accountShown})` : service;
+  const amountLine = pending.currency === 'NGN'
+    ? `₦${Number(pending.amount).toLocaleString()} NGN`
+    : `${Number(pending.amount).toLocaleString()} ${pending.currency}`;
+  const balancesLine = `$${Number(roundMoney(wallet.USD)).toFixed(2)} USD | ₦${Math.round(wallet.NGN).toLocaleString()} NGN | Card $${Number(roundMoney(book.virtualCard.balanceUsd)).toFixed(2)}`;
+
   if (pending.kind === 'hk_remittance') {
     const reply = [
-      '✅ *Hong Kong → Nigeria Remittance Settled via HSP*',
+      '✅ *Settled via HSP on HSK Chain*',
       '',
-      `• *Sent:* ${pending.amount.toLocaleString()} HKD ($${Number(usdEquivalent).toFixed(2)} USDT)`,
-      `• *Family received:* *₦${Math.round(ngnEquivalent).toLocaleString()} NGN*`,
-      `• *Off-ramp:* ${pending.recipientName}, ${pending.bank}, ending ${pending.accountLast4}`,
-      `• *On-chain tx:* \`${settlement.txHash}\``,
+      `• *Service:* Hong Kong → Nigeria · ${serviceLine}`,
+      `• *Sent:* ${Number(pending.amount).toLocaleString()} HKD ($${Number(usdEquivalent).toFixed(2)} USDT)`,
+      `• *Family received:* ₦${Math.round(ngnEquivalent).toLocaleString()} NGN`,
+      `• *FX Rate:* 1 USD = ₦${book.fx.mid.toLocaleString()} NGN (0% fee)`,
+      `• *On-Chain Value:* $${Number(usdEquivalent).toFixed(2)} USDT`,
       '',
-      '📊 *Obba + HSP vs traditional bank wire*',
-      `• *Speed:* *${elapsedSeconds}s* vs 2–5 business days`,
-      '• *Fee:* *$0.00 (0%)* vs about $35–$50 (270–390 HKD)',
-      '• *FX spread:* *0% mid-market* vs 3.5%–6% bank markup',
+      '*Obba + HSP vs a traditional wire*',
+      `• *Speed:* ${elapsedSeconds}s vs 2–5 business days`,
+      '• *Fee:* $0.00 (0%) vs about $35–$50',
+      '• *FX spread:* 0% mid-market vs 3.5%–6%',
       '',
+      '🔍 *Verify On-Chain:*',
+      settlement.explorerUrl
+    ].join('\n');
+    return {
+      ok: true,
+      reply,
+      explorerUrl: settlement.explorerUrl,
+      txHash: settlement.txHash,
+      receiptMeta: receiptCard(pending, settlement, elapsedSeconds, usdEquivalent, ngnEquivalent)
+    };
+  }
+
+  if (pending.kind === 'global_payout') {
+    const reply = [
+      '✅ *Settled via HSP on HSK Chain*',
+      '',
+      `• *Service:* ${pending.destinationCountry} · ${serviceLine}`,
+      `• *Amount:* ${Number(pending.amount).toLocaleString()} ${pending.displayCurrency || pending.currency} → ${Number(pending.targetAmount).toLocaleString()} ${pending.targetCurrency}`,
+      `• *FX Rate:* ${Number(pending.targetAmount / pending.usdEquivalent).toFixed(2)} ${pending.targetCurrency} per $1 (0% fee)`,
+      `• *On-Chain Value:* $${Number(usdEquivalent).toFixed(2)} USDT`,
+      `• *Balances:* ${balancesLine}`,
+      '',
+      '🔍 *Verify On-Chain:*',
       settlement.explorerUrl
     ].join('\n');
     return {
@@ -92,12 +131,15 @@ export async function executePending(book, userId, log, settle = settleViaHSP) {
   }
 
   const reply = [
-    `Settled on HSK Chain Testnet.`,
-    `${pending.recipientName}, ${pending.bank}, ending ${pending.accountLast4}.`,
-    `${pending.amount.toLocaleString()} ${pending.currency}.`,
-    `FX: 1 USD = ₦${book.fx.mid.toLocaleString()} NGN (0% fee).`,
-    `On-chain value: $${roundMoney(usdEquivalent)} USDT (₦${Math.round(ngnEquivalent).toLocaleString()}).`,
-    `Balances: $${roundMoney(wallet.USD)} USD | ₦${Math.round(wallet.NGN).toLocaleString()} NGN | card $${roundMoney(book.virtualCard.balanceUsd)}.`,
+    '✅ *Settled via HSP on HSK Chain*',
+    '',
+    `• *Service:* ${serviceLine}`,
+    `• *Amount:* ${amountLine}`,
+    `• *FX Rate:* 1 USD = ₦${book.fx.mid.toLocaleString()} NGN (0% fee)`,
+    `• *On-Chain Value:* $${Number(usdEquivalent).toFixed(2)} USDT`,
+    `• *Balances:* ${balancesLine}`,
+    '',
+    '🔍 *Verify On-Chain:*',
     settlement.explorerUrl
   ].join('\n');
   return {
@@ -114,7 +156,9 @@ function receiptCard(pending, settlement, elapsedSeconds, usdEquivalent, ngnEqui
   return {
     title,
     sent: `${Number(pending.amount).toLocaleString()} ${pending.currency} ($${Number(usdEquivalent).toFixed(2)} USDT)`,
-    received: `NGN ${Math.round(ngnEquivalent).toLocaleString()}`,
+    received: pending.targetAmount
+      ? `${Number(pending.targetAmount).toLocaleString()} ${pending.targetCurrency}`
+      : `NGN ${Math.round(ngnEquivalent).toLocaleString()}`,
     recipient: `${pending.recipientName} (${pending.bank} ending ${pending.accountLast4})`,
     speed: `${elapsedSeconds}s (vs 2-5 days wire)`,
     fee: '$0.00 (0% Obba + HSP fee)',

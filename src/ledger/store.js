@@ -26,16 +26,24 @@ export const VIRTUAL_ACCOUNTS = {
   EUR: {
     currency: 'EUR',
     accountName: 'Kolawole Paul (Dayfi/Obba)',
-    bankName: 'Banking Circle',
+    bankName: 'Banking Circle EUR',
     accountNumber: 'DE89370400440532013000',
     routingOrBic: 'COBADEFFXXX'
   },
   GBP: {
     currency: 'GBP',
     accountName: 'Kolawole Paul (Dayfi/Obba)',
-    bankName: 'Banking Circle UK',
+    bankName: 'ClearBank UK',
     accountNumber: 'GB29NWBK60161331926819',
     routingOrBic: 'NWBKGB2L'
+  },
+  HKD: {
+    currency: 'HKD',
+    accountName: 'Kolawole Paul',
+    bankName: 'Bank of China (Hong Kong) Limited',
+    accountNumber: '884-920-194821',
+    routingOrBic: '012',
+    fpsId: '10948271'
   },
   AED: {
     currency: 'AED',
@@ -64,6 +72,8 @@ export function createLedger() {
     tickets: [],
     messages: [],
     pending: {},
+    pendingReveal: {},
+    locale: {},
     executed: new Set(),
     history: {},
     virtualCard: { ...VIRTUAL_CARD }

@@ -6,7 +6,7 @@ export const schema = {
   type: 'function',
   function: {
     name: 'propose_transfer',
-    description: 'Stage a transfer, USD to NGN conversion, or virtual dollar card funding. Does not send money. The user confirms with a passcode, which you will not see.',
+    description: 'Prepare a transfer, a USD to NGN conversion, or virtual dollar card funding. Money moves only after the passcode check, which you cannot see, and then settles on HSK Chain.',
     parameters: {
       type: 'object',
       properties: {

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { ethers } from 'ethers';
+import { broadcast } from '../channels/inspector.js';
 
 const TESTNET_RPC = 'https://testnet.hsk.xyz';
 const EXPLORER = 'https://testnet-explorer.hskchain.net/tx/';
@@ -165,10 +166,28 @@ export async function settleViaHSP({
     throw error;
   }
 
-  log('ONCHAIN_PENDING', 'Broadcasted to HSK Testnet. Waiting for 1 block confirmation...', { txHash: tx.hash });
-  const receipt = await tx.wait(1);
   const explorerUrl = `${EXPLORER}${tx.hash}`;
-  log('SETTLEMENT_CONFIRMED', `Confirmed in block ${receipt.blockNumber}`, { txHash: tx.hash, explorerUrl });
+  log('ONCHAIN_PENDING', 'Broadcasted to HSK Testnet. The receipt is going out now.', { txHash: tx.hash, explorerUrl });
+  tx.wait(1).then((receipt) => {
+    const entry = {
+      time: new Date().toISOString().split('T')[1].slice(0, 8),
+      step: 'SETTLEMENT_CONFIRMED',
+      detail: `Confirmed in block ${receipt?.blockNumber}`,
+      payload: { txHash: tx.hash, explorerUrl }
+    };
+    log('SETTLEMENT_CONFIRMED', entry.detail, entry.payload);
+    broadcast({ type: 'log', logs: [entry] });
+  }).catch((error) => {
+    broadcast({
+      type: 'log',
+      logs: [{
+        time: new Date().toISOString().split('T')[1].slice(0, 8),
+        step: 'ONCHAIN_NOTE',
+        detail: error.message,
+        payload: { txHash: tx.hash }
+      }]
+    });
+  });
 
-  return { txHash: tx.hash, explorerUrl, usdEquivalent: usd, ngnEquivalent: ngn, fxRate: fx, blockNumber: receipt.blockNumber };
+  return { txHash: tx.hash, explorerUrl, usdEquivalent: usd, ngnEquivalent: ngn, fxRate: fx, blockNumber: null };
 }
